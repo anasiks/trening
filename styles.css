@@ -434,3 +434,8 @@ h1, h2, h3, p { margin: 0; }
   pointer-events: none;
 }
 #toast.show { transform: translate(-50%, 0); }
+
+/* przełącznik „różne powtórzenia w seriach” – kolor akcentu zamiast ostrzegawczego */
+.check.perset { margin: 0 0 14px; }
+.check.perset input:checked + .check-box { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.check.perset:has(input:checked) { border-color: var(--accent); background: transparent; }
