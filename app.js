@@ -84,11 +84,22 @@ function startOfWeek(d) {
   return x.getTime();
 }
 const mk = (cls) => { const el = document.createElement('div'); el.className = cls; return el; };
-/* Powtórzenia: albo jedna liczba dla wszystkich serii (reps), albo osobno dla każdej serii (repsPerSet). */
-const setReps = (e) => (Array.isArray(e.repsPerSet) && e.repsPerSet.length ? e.repsPerSet : null);
-const totalReps = (e) => { const r = setReps(e); return r ? r.reduce((a, b) => a + (b || 0), 0) : (e.sets || 0) * (e.reps || 0); };
-const repsText = (e) => { const r = setReps(e); return r ? r.join('/') : `${e.sets} × ${e.reps}`; };
-const entryVolume = (e) => totalReps(e) * (e.weight || 0);
+/* Powtórzenia i ciężar: jedna wartość dla wszystkich serii (reps/weight)
+   albo osobno dla każdej serii (repsPerSet/weightPerSet). reps/weight trzymają wtedy maksimum. */
+const PER = { reps: 'repsPerSet', weight: 'weightPerSet' };
+const perSet = (e, key) => { const a = e[PER[key]]; return Array.isArray(a) && a.length ? a : null; };
+const setReps = (e) => perSet(e, 'reps');
+const setVal = (e, key, k) => { const a = perSet(e, key); return a ? (a[k] ?? a[a.length - 1] ?? 0) : (e[key] || 0); };
+const totalReps = (e) => { let t = 0; for (let k = 0; k < (e.sets || 0); k++) t += setVal(e, 'reps', k); return t; };
+const entryVolume = (e) => { let v = 0; for (let k = 0; k < (e.sets || 0); k++) v += setVal(e, 'reps', k) * setVal(e, 'weight', k); return v; };
+// „3 × 10 × 50 kg”, „8/10/10 × 50 kg”, „3 × 10 × 50/45/45 kg”, „8×50 / 10×45 / 10×45 kg”
+const setsText = (e) => {
+  const r = perSet(e, 'reps'), w = perSet(e, 'weight');
+  if (r && w) return r.map((x, k) => `${x}×${fmtNum(setVal(e, 'weight', k))}`).join(' / ') + ' kg';
+  if (w) return `${e.sets} × ${e.reps} × ${w.map(fmtNum).join('/')} kg`;
+  if (r) return `${r.join('/')} × ${fmtNum(e.weight)} kg`;
+  return `${e.sets} × ${e.reps} × ${fmtNum(e.weight)} kg`;
+};
 
 let toastTimer;
 function toast(msg) {
@@ -903,6 +914,7 @@ Screens.exercise = ({ sessionId }) => {
       reps: prev ? prev.reps : 10,
       repsPerSet: prev && setReps(prev) ? [...prev.repsPerSet] : null,
       weight: prev ? prev.weight : 0,
+      weightPerSet: prev && perSet(prev, 'weight') ? [...prev.weightPerSet] : null,
       technicalFailure: false,
       totalFailure: false,
       done: false
@@ -912,11 +924,11 @@ Screens.exercise = ({ sessionId }) => {
   }
   const isLast = i === total - 1;
 
-  // idx != null → pole powtórzeń konkretnej serii (entry.repsPerSet[idx])
-  const getV = (key, idx) => (idx == null ? entry[key] : entry.repsPerSet[idx]);
+  // idx != null → pole konkretnej serii (entry.repsPerSet[idx] / entry.weightPerSet[idx])
+  const getV = (key, idx) => (idx == null ? entry[key] : entry[PER[key]][idx]);
   const setV = (key, idx, v) => {
     if (idx == null) entry[key] = v;
-    else { entry.repsPerSet[idx] = v; entry.reps = Math.max(...entry.repsPerSet); }
+    else { entry[PER[key]][idx] = v; entry[key] = Math.max(...entry[PER[key]]); }
   };
   const field = (key, label, idx = null) => {
     const id = idx == null ? `f-${key}` : `f-${key}-${idx}`;
@@ -931,23 +943,30 @@ Screens.exercise = ({ sessionId }) => {
       </div>
     </div>`;
   };
-  const repsHtml = () => `
-      <label class="check perset">
-        <input type="checkbox" data-perset ${setReps(entry) ? 'checked' : ''}>
-        <span class="check-box">✓</span><span>Różne powtórzenia w seriach</span>
-      </label>
-      ${setReps(entry)
-        ? entry.repsPerSet.map((_, k) => field('reps', `Seria ${k + 1} – powtórzenia`, k)).join('')
-        : field('reps', 'Powtórzenia')}`;
-  // dopasuj długość listy do liczby serii (nowe serie kopiują ostatnią wartość)
-  const fitPerSet = () => {
-    const r = entry.repsPerSet;
-    if (!r) return;
-    while (r.length < entry.sets) r.push(r.length ? r[r.length - 1] : entry.reps);
-    r.length = entry.sets;
-    entry.reps = Math.max(...r);
+  const PS = {
+    reps: { toggle: 'Różne powtórzenia w seriach', one: 'Powtórzenia', each: 'powtórzenia' },
+    weight: { toggle: 'Różny ciężar w seriach', one: 'Ciężar (kg)', each: 'ciężar (kg)' }
   };
-  const renderReps = () => { $('#reps-wrap', el).innerHTML = repsHtml(); };
+  const perHtml = (key) => `
+      <label class="check perset">
+        <input type="checkbox" data-perset="${key}" ${perSet(entry, key) ? 'checked' : ''}>
+        <span class="check-box">✓</span><span>${PS[key].toggle}</span>
+      </label>
+      ${perSet(entry, key)
+        ? entry[PER[key]].map((_, k) => field(key, `Seria ${k + 1} – ${PS[key].each}`, k)).join('')
+        : field(key, PS[key].one)}`;
+  // dopasuj długość list do liczby serii (nowe serie kopiują ostatnią wartość)
+  const fitPerSet = () => {
+    for (const key in PER) {
+      const r = entry[PER[key]];
+      if (!r || !r.length) continue;
+      while (r.length < entry.sets) r.push(r[r.length - 1]);
+      r.length = entry.sets;
+      entry[key] = Math.max(...r);
+      $(`#${key}-wrap`, el).innerHTML = perHtml(key);
+    }
+  };
+  const renderPer = (key) => { $(`#${key}-wrap`, el).innerHTML = perHtml(key); };
 
   el.innerHTML = `
     <header class="ex-head" style="${colorVars(ex.color)}">
@@ -958,13 +977,13 @@ Screens.exercise = ({ sessionId }) => {
       <div class="progress">${s.exerciseIds.map((_, k) => `<i class="${k <= i ? 'on' : ''}"></i>`).join('')}</div>
       <div class="ex-title"><span class="ex-icon">${esc(ex.icon)}</span><h1>${esc(ex.name)}</h1></div>
       <div class="ex-sub">${prev
-        ? `Poprzednio: ${repsText(prev)} × ${fmtNum(prev.weight)} kg · ${fmtShortDate(prev.date)}`
+        ? `Poprzednio: ${setsText(prev)} · ${fmtShortDate(prev.date)}`
         : 'Pierwszy raz – powodzenia! 💪'}</div>
     </header>
     <div class="scroll ex-body">
       ${field('sets', 'Serie')}
-      <div id="reps-wrap">${repsHtml()}</div>
-      ${field('weight', 'Ciężar (kg)')}
+      <div id="reps-wrap">${perHtml('reps')}</div>
+      <div id="weight-wrap">${perHtml('weight')}</div>
       <label class="check">
         <input type="checkbox" data-flag="technicalFailure" ${entry.technicalFailure ? 'checked' : ''}>
         <span class="check-box">✓</span><span>Upadek techniczny</span>
@@ -994,7 +1013,7 @@ Screens.exercise = ({ sessionId }) => {
     if (Number.isNaN(v)) return;
     const key = inp.dataset.key;
     setV(key, inp.dataset.idx ?? null, clampVal(key, v));
-    if (key === 'sets' && setReps(entry)) { fitPerSet(); renderReps(); }
+    if (key === 'sets') fitPerSet();
     saveSessionSoon(s);
   });
   el.addEventListener('focusout', (e) => {
@@ -1011,10 +1030,12 @@ Screens.exercise = ({ sessionId }) => {
   el.addEventListener('change', (e) => {
     const cb = e.target.closest('[data-flag]');
     if (cb) { entry[cb.dataset.flag] = cb.checked; saveSessionSoon(s); return; }
-    if (e.target.matches('[data-perset]')) {
-      if (e.target.checked) entry.repsPerSet = Array(entry.sets).fill(entry.reps);
-      else { entry.reps = entry.repsPerSet ? entry.repsPerSet[0] : entry.reps; entry.repsPerSet = null; }
-      renderReps();
+    const ps = e.target.closest('[data-perset]');
+    if (ps) {
+      const key = ps.dataset.perset, pk = PER[key];
+      if (ps.checked) entry[pk] = Array(entry.sets).fill(entry[key]);
+      else { if (entry[pk]) entry[key] = entry[pk][0]; entry[pk] = null; }
+      renderPer(key);
       saveSessionSoon(s);
     }
   });
@@ -1040,7 +1061,7 @@ Screens.exercise = ({ sessionId }) => {
       const idx = st.dataset.idx ?? null;
       setV(key, idx, clampVal(key, (getV(key, idx) || 0) + STEPS[key] * +st.dataset.step));
       $(idx == null ? `#f-${key}` : `#f-${key}-${idx}`, el).value = fmtInput(getV(key, idx));
-      if (key === 'sets' && setReps(entry)) { fitPerSet(); renderReps(); }
+      if (key === 'sets') fitPerSet();
       saveSessionSoon(s);
       return;
     }
@@ -1159,7 +1180,7 @@ Screens.session = ({ id }) => {
         const ex = exById(e.exerciseId) || { name: '(usunięte ćwiczenie)', icon: '❔', color: '#8B8D98' };
         return `<div class="entry">
           <div class="entry-top"><span class="chip" style="${colorVars(ex.color)}">${esc(ex.icon)}</span><span class="row-name">${esc(ex.name)}</span></div>
-          <div class="entry-line">${repsText(e)} × ${fmtNum(e.weight)} kg</div>
+          <div class="entry-line">${setsText(e)}</div>
           <div class="entry-sub">${e.sets} ${plural(e.sets, 'seria', 'serie', 'serii')} · ${setReps(e) ? `${totalReps(e)} powt. łącznie` : `${e.reps} powt.`} · objętość ${fmtNum(entryVolume(e))} kg</div>
           ${e.technicalFailure ? '<span class="badge">Upadek techniczny</span>' : ''}
           ${e.totalFailure ? '<span class="badge total">Upadek całkowity</span>' : ''}

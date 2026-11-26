@@ -1,6 +1,6 @@
 /* Service worker – działanie offline.
    Przy każdej zmianie plików aplikacji podbij numer wersji CACHE. */
-const CACHE = 'trening-v4';
+const CACHE = 'trening-v5';
 const ASSETS = [
   './',
   './index.html',
